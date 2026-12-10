@@ -508,7 +508,7 @@ with st.sidebar:
         """
 - `Zgodne z definicją`: Słowo zostało użyte w tekście zgodnie z **podaną** definicją.
 - `Niezgodne z definicją`: Słowo **nie** zostało użyte w tekście zgodnie z **podaną** definicją.
-- `Brak kontekstu`: Wybierz wtedy, gdy tekst jest **zbyt krótki** lub **brakuje w nim wystarczającego kontekstu**, aby ustarczająco ustalić zgodność z definicją.
+- `Brak kontekstu`: Wybierz wtedy, gdy tekst jest **zbyt krótki** lub **brakuje w nim wystarczającego kontekstu**, aby ustalić zgodność z definicją.
 - `Nie wiem`: Wybierz wtedy, gdy mimo wystarczającego kontekstu masz **wątpliwości**, czy słowo jest użyte zgodnie z definicją.
         """
     )
