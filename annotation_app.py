@@ -13,6 +13,9 @@ BASE_COLUMNS = ['word', 'definition', 'comment', 'rating']  # Kolumny niebędąc
 INFLECTION_MAP_PATH = "miejski_podstawa_to_fleksja.json"  # <-- ŚCIEŻKA DO SŁOWNIKA FORM FLEKSYJNYCH
 PL_WORD_RE = re.compile(r'[a-zA-Z0-9ąęćłńóśźżĄĘĆŁŃÓŚŹŻ]+')
 
+# --- LIGA BADACZY (WALCZĄ MIĘDZY SOBĄ) ---
+RESEARCHERS = {'bednarek', 'janowski', 'filipg'}
+
 # --- HASŁA DLA DEDYKOWANYCH ADNOTATORÓW (ZACIĄGANE Z st.secrets) ---
 PASSWORDS = {
     'bednarek': st.secrets["passwords"]["bednarek"],
@@ -198,17 +201,30 @@ def calculate_gamification_stats(current_user):
             count = valid_responses[~valid_responses.isin(['', 'None', 'nan'])].count()
             counts[col] = count
 
-        # Tworzenie rankingu
-        ranking_df = pd.DataFrame(list(counts.items()), columns=['koder', 'count'])
+        # Pełny ranking (wszyscy razem)
+        full_ranking_df = pd.DataFrame(list(counts.items()), columns=['koder', 'count'])
+        full_ranking_df = full_ranking_df.sort_values(by='count', ascending=False).reset_index(drop=True)
+        full_ranking_df['rank'] = full_ranking_df.index + 1
+
+        # Podział na ligi: Liga Badaczy vs Liga Społeczności
+        is_researcher = current_user.lower() in RESEARCHERS
+        if is_researcher:
+            league_counts = {k: v for k, v in counts.items() if k.lower() in RESEARCHERS}
+            league_name = "Liga Badaczy"
+        else:
+            league_counts = {k: v for k, v in counts.items() if k.lower() not in RESEARCHERS}
+            league_name = "Liga Społeczności"
+
+        ranking_df = pd.DataFrame(list(league_counts.items()), columns=['koder', 'count'])
         ranking_df = ranking_df.sort_values(by='count', ascending=False).reset_index(drop=True)
         ranking_df['rank'] = ranking_df.index + 1
 
         user_row = ranking_df[ranking_df['koder'] == current_user]
         user_rank = int(user_row['rank'].values[0]) if not user_row.empty else None
         user_count = int(user_row['count'].values[0]) if not user_row.empty else 0
-        total_koders = len(coder_cols)
+        total_koders = len(ranking_df)
 
-        # Top 3 osób kodujących
+        # Top 3 w danej lidze
         top_3 = ranking_df.head(3).to_dict('records')
 
         # 1. Obliczanie rozkładu ocen łącznego (cała historia użytkownika)
@@ -264,10 +280,12 @@ def calculate_gamification_stats(current_user):
             'user_count': user_count,
             'user_rank': user_rank,
             'total_koders': total_koders,
+            'league_name': league_name,
             'top_3': top_3,
             'agreement_pct': agreement_pct,
             'comparable_rows': comparable_rows,
             'ranking_df': ranking_df,
+            'full_ranking_df': full_ranking_df,
             'dist_total_df': dist_total_df,
             'dist_session_df': dist_session_df
         }
@@ -289,9 +307,9 @@ if st.session_state.show_only_stats:
         
         with col_left:
             st.metric(
-                "Miejsce w rankingu aktywności", 
+                f"Miejsce w rankingu ({stats['league_name']})", 
                 f"{stats['user_rank']} z {stats['total_koders']}",
-                help="Ranking według liczby zakodowanych przykładów."
+                help="Ranking w Twojej lidze według liczby zakodowanych przykładów."
             )
             if stats['agreement_pct'] is not None:
                 st.metric(
@@ -304,7 +322,7 @@ if st.session_state.show_only_stats:
 
         with col_right:
             if stats['top_3']:
-                st.markdown("### TOP 3 najaktywniejszych osób kodujących")
+                st.markdown(f"### TOP 3 ({stats['league_name']})")
                 for i, item in enumerate(stats['top_3']):
                     st.markdown(f"**{i+1}. {item['koder']}** — {item['count']} ocen")
 
@@ -316,9 +334,13 @@ if st.session_state.show_only_stats:
         else:
             st.info("Brak ocen w historii dla tego nicku.")
 
-        st.markdown("### Pełny ranking")
+        st.markdown(f"### Ranking: {stats['league_name']}")
         display_df = stats['ranking_df'].rename(columns={'rank': 'Miejsce', 'koder': 'Nick', 'count': 'Łącznie zakodowanych przykładów'})
         st.dataframe(display_df, use_container_width=True, hide_index=True)
+
+        with st.expander("Zobacz klasyfikację generalną (wszyscy razem)"):
+            full_display_df = stats['full_ranking_df'].rename(columns={'rank': 'Miejsce', 'koder': 'Nick', 'count': 'Łącznie zakodowanych przykładów'})
+            st.dataframe(full_display_df, use_container_width=True, hide_index=True)
 
     st.markdown("---")
     if st.button("Wróć do strony głównej", type="primary"):
@@ -624,7 +646,7 @@ def save_annotation(row_index, value):
         if st.session_state.current_in_batch >= len(st.session_state.my_batch):
             st.session_state.round_finished = True
 
-        # 3. SPRAWDZAMY NOWY RANKING PO ZAPISIE
+        # 3. SPRAWDZAMY NOWY RANKING PO ZAPISIE (W OBRĘBIE LIGI UŻYTKOWNIKA)
         new_stats = calculate_gamification_stats(target_col)
         if new_stats and st.session_state.last_rank is not None:
             new_rank = new_stats['user_rank']
@@ -694,9 +716,9 @@ if st.session_state.my_batch.empty:
 
         with col_left:
             st.metric(
-                "Miejsce w rankingu aktywności", 
+                f"Miejsce w rankingu ({stats['league_name']})", 
                 f"{stats['user_rank']} / {stats['total_koders']}", 
-                help="Ranking według liczby zakodowanych przykładów."
+                help="Ranking w Twojej lidze według liczby zakodowanych przykładów."
             )
             
             if stats['agreement_pct'] is not None:
@@ -710,7 +732,7 @@ if st.session_state.my_batch.empty:
 
         with col_right:
             if stats['top_3']:
-                st.markdown("### TOP 3 najaktywniejszych osób kodujących")
+                st.markdown(f"### TOP 3 ({stats['league_name']})")
                 for i, item in enumerate(stats['top_3']):
                     st.markdown(f"**{i+1}. {item['koder']}** — {item['count']} ocen")
 
@@ -727,9 +749,13 @@ if st.session_state.my_batch.empty:
             if chart2:
                 st.altair_chart(chart2, use_container_width=True)
 
-        st.markdown("### Pełny ranking")
+        st.markdown(f"### Ranking: {stats['league_name']}")
         display_df = stats['ranking_df'].rename(columns={'rank': 'Miejsce', 'koder': 'Nick', 'count': 'Łącznie zakodowanych przykładów'})
         st.dataframe(display_df, use_container_width=True, hide_index=True)
+
+        with st.expander("Zobacz klasyfikację generalną (wszyscy razem)"):
+            full_display_df = stats['full_ranking_df'].rename(columns={'rank': 'Miejsce', 'koder': 'Nick', 'count': 'Łącznie zakodowanych przykładów'})
+            st.dataframe(full_display_df, use_container_width=True, hide_index=True)
 
 else:
     unannotated_in_batch = st.session_state.my_batch[
@@ -750,9 +776,9 @@ else:
             
             with col_left:
                 st.metric(
-                    "Miejsce w rankingu aktywności", 
+                    f"Miejsce w rankingu ({stats['league_name']})", 
                     f"{stats['user_rank']} z {stats['total_koders']}",
-                    help="Ranking według liczby zakodowanych przykładów."
+                    help="Ranking w Twojej lidze według liczby zakodowanych przykładów."
                 )
                 if stats['agreement_pct'] is not None:
                     st.metric(
@@ -765,7 +791,7 @@ else:
 
             with col_right:
                 if stats['top_3']:
-                    st.markdown("### TOP 3 najaktywniejszych osób kodujących")
+                    st.markdown(f"### TOP 3 ({stats['league_name']})")
                     for i, item in enumerate(stats['top_3']):
                         st.markdown(f"**{i+1}. {item['koder']}** — {item['count']} ocen")
 
@@ -776,9 +802,9 @@ else:
                 user_1st = ranking_df[ranking_df['rank'] == 1]['koder'].values[0]
                 st.warning(f"Szczyt jest lada moment! Jeszcze chwila i zastąpisz **{user_1st}**. Nie zwalniaj tempa!")
             elif user_rank == 3:
-                user_1st = ranking_df[ranking_df['rank'] == 1]['koder'].values[0]
-                user_2nd = ranking_df[ranking_df['rank'] == 2]['koder'].values[0]
-                st.warning(f"Brawo, meldujesz się na podium! Co powiesz na jeszcze jedną rundę, żeby przegonić **{user_1st}** i **{user_2nd}**?")
+                top_rivals = ranking_df[ranking_df['rank'].isin([1, 2])]['koder'].tolist()
+                rivals_str = " i ".join([f"**{name}**" for name in top_rivals])
+                st.warning(f"Brawo, meldujesz się na podium! Co powiesz na jeszcze jedną rundę, żeby przegonić {rivals_str}?")
             elif user_rank == 4:
                 top_3_names = ", ".join([f"**{item['koder']}**" for item in top_3])
                 st.warning(f"Świetny wynik! Podium jest w Twoim zasięgu — wystarczy przegonić {top_3_names}. Do dzieła!")
@@ -832,7 +858,7 @@ else:
                 st.info("Twoje odpowiedzi zostały bezpiecznie zapisane. Możesz zamknąć przeglądarkę.")
 
     else:
-        # KOMUNIKAT DYNAMICZNY W TRAKCIE RUNDY O PRZEGONIENIU KOGOŚ Z TOP 3
+        # KOMUNIKAT DYNAMICZNY W TRAKCIE RUNDY O PRZEGONIENIU KOGOŚ Z TOP 3 (W DANEJ LIDZE)
         if st.session_state.overtaken_user and st.session_state.overtaken_target_rank:
             rank_names = {1: "pierwszym", 2: "drugim", 3: "trzecim"}
             target_rank_str = rank_names.get(st.session_state.overtaken_target_rank, "wyższym")
